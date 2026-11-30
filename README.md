@@ -9,8 +9,10 @@ Open it at [https://poornimajagannath.github.io/shlokas-for-samaya/](https://poo
 The page opens on this fortnight’s shloka.
 
 - **Play Amma's voice** plays the recording for that shloka. Until the file is there, the button is dimmed and the page says it is not recorded yet.
-- **See whole shloka** opens every line in a sheet.
+- **Lines** opens every line in a sheet.
 - **Practice** shows one line. Hear it, then you say it. Back a line and Next line move through the shloka.
+- **Clap** opens a full-screen lotus. It breathes with `audio/<id>-slow.m4a` when that file is there. Until then, a soft wooden beat keeps the time.
+- **Veena** is on the Saraswati shloka only. Five strings, Sa Ri Ga Ma Pa, can be plucked right away. **Up** and **Down** play `audio/swara-up.m4a` and `audio/swara-down.m4a` when those files are there.
 - **Two weeks with this shloka** is a 14-day bar. The day follows the date in Los Angeles. The cycle starts on Friday 20 November 2026 with Gajaananam, then Saraswati Namastubhyam, then Poojyaaya Raaghavendraaya, then Gajaananam again.
 - **Coming up** and **All 3 shlokas** let you look at the other two. **Back to this week** returns to the one the date chose.
 

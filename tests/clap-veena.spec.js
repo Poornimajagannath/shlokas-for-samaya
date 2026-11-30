@@ -33,8 +33,39 @@ async function arm(page) {
     window.__overlaps = 0;
     window.__beatFaults = 0;
     window.__beatBad = 0;
+    window.__buffers = 0;
+    window.__pitches = [];
     window[keys.mic] = 0;
     window[keys.robot] = 0;
+    const OrigAC = window.AudioContext || window.webkitAudioContext;
+    if (OrigAC) {
+      const Wrapped = function () {
+        const ctx = new OrigAC();
+        const origOsc = ctx.createOscillator.bind(ctx);
+        const origBuf = ctx.createBufferSource.bind(ctx);
+        ctx.createOscillator = function () {
+          const osc = origOsc();
+          const origConnect = osc.connect.bind(osc);
+          osc.connect = function () {
+            window.__pitches.push(osc.frequency.value);
+            return origConnect.apply(osc, arguments);
+          };
+          return osc;
+        };
+        ctx.createBufferSource = function () {
+          const src = origBuf();
+          const origStart = src.start.bind(src);
+          src.start = function () {
+            window.__buffers += 1;
+            return origStart.apply(src, arguments);
+          };
+          return src;
+        };
+        return ctx;
+      };
+      window.AudioContext = Wrapped;
+      if (window.webkitAudioContext) window.webkitAudioContext = Wrapped;
+    }
     const devices = navigator[keys.devices];
     if (devices && devices[keys.gum]) {
       const orig = devices[keys.gum].bind(devices);
@@ -68,7 +99,8 @@ async function arm(page) {
       const playing = window.__clips.some((item) => (
         item.src.indexOf("-slow") !== -1 && item.el && !item.el.paused && !item.el.ended
       ));
-      if ((beating || animating) && !playing) window.__beatBad += 1;
+      const wood = beat && beat.getAttribute("data-wood") === "on";
+      if ((beating || animating) && !playing && !wood) window.__beatBad += 1;
       else window.__beatBad = 0;
       if (window.__beatBad >= 3) window.__beatFaults += 1;
     }, 40);
@@ -147,7 +179,34 @@ function beatMs(id) {
   return Number.isFinite(n) && n >= 200 ? Math.round(n) : 900;
 }
 
-test("the beat pulse runs only while the slow recording plays", async ({ page }, testInfo) => {
+const SA = 220;
+const NOTES = [
+  ["Sa", 1],
+  ["Ri", 16 / 15],
+  ["Ga", 5 / 4],
+  ["Ma", 4 / 3],
+  ["Pa", 3 / 2],
+];
+
+async function settleStill(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const img = document.querySelector("[data-view='home'] .frame img, [data-view='clap'] img, [data-view='veena'] img");
+    if (img && !img.complete) {
+      await new Promise((resolve) => {
+        img.addEventListener("load", resolve, { once: true });
+        img.addEventListener("error", resolve, { once: true });
+      });
+    }
+    const pending = document.getAnimations().filter((anim) => {
+      const timing = anim.effect && anim.effect.getTiming();
+      return timing && timing.iterations !== Infinity;
+    });
+    await Promise.all(pending.map((anim) => anim.finished.catch(() => {})));
+  });
+}
+
+test("the lotus breathes with the slow chant, or a wooden beat when none is recorded", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "iphone-14", "320 and 390 are set inside this test");
   test.setTimeout(90_000);
   const files = {
@@ -164,42 +223,73 @@ test("the beat pulse runs only while the slow recording plays", async ({ page },
     await page.setViewportSize({ width: phone.width, height: phone.height });
     await page.goto("/?on=2026-11-23");
     await expect(page.getByRole("heading", { name: "Gajaananam", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Clap with me" })).toBeVisible();
-    const missing = page.locator("[data-clap]").getByText(NOT_YET);
-    await expect(missing).toBeVisible();
-    await expect(page.locator("[data-beat]")).toBeHidden();
-    await page.locator("[data-clap]").scrollIntoViewIfNeeded();
+    await expect(page.getByRole("button", { name: "Clap", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Lines", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Practice", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Veena", exact: true })).toHaveCount(0);
+    await expect(page.locator("[data-view='home'] [data-beat]")).toHaveCount(0);
+    await expect(page.locator("[data-veena]")).toHaveCount(0);
+    await expect(page.getByText(NOT_YET)).toHaveCount(0);
     await expectFits(page);
-    await shot(page, `clap-missing-${phone.name}`);
-    await page.getByRole("button", { name: "Clap with me" }).click();
-    await page.waitForTimeout(250);
-    await expect(page.locator("[data-beat]")).toBeHidden();
-    expect(await page.evaluate(() => window.__clips.length)).toBe(0);
+    if (phone.width === 390) {
+      await settleStill(page);
+      await shot(page, "shloka-clean-390");
+    }
+
+    await page.getByRole("button", { name: "Clap", exact: true }).click();
+    const clap = page.locator("[data-view='clap']");
+    await expect(clap).toBeVisible();
+    await expect(clap).toHaveText("Back");
+    const beat = page.getByRole("button", { name: "Beat" });
+    await expect(beat).toBeVisible();
+    await expect(beat.locator("svg")).toHaveCount(1);
+    const bg = await beat.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(bg).not.toBe("rgb(138, 90, 43)");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("[data-beat]");
+      return !!(el && el.classList.contains("is-beating") && el.getAttribute("data-wood") === "on" && el.getAnimations().some((anim) => anim.playState === "running") && window.__buffers > 0);
+    });
+    const wood = await beat.evaluate((el) => {
+      const anim = el.getAnimations().find((item) => item.playState === "running");
+      const timing = anim && anim.effect ? anim.effect.getComputedTiming() : null;
+      return {
+        duration: timing ? timing.duration : null,
+        clips: window.__clips.length,
+      };
+    });
+    expect(wood.clips).toBe(0);
+    expect(Number(wood.duration)).toBe(beatMs("gajananam"));
+    await expect(page.getByText(NOT_YET)).toHaveCount(0);
+    await expectFits(page);
+    if (phone.width === 390) {
+      await settleStill(page);
+      await shot(page, "clap-fullscreen-390");
+    }
+    const beforeWood = await page.locator("body").innerText();
+    for (let i = 0; i < 4; i += 1) await beat.click({ force: true });
+    await expect(page.locator(".ripple").first()).toBeVisible();
+    expect(await page.locator("body").innerText()).toBe(beforeWood);
     await expectNoJudgment(page);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.locator("[data-view='home']")).toBeVisible();
+    await expect(page.locator("[data-beat]")).toHaveCount(0);
+    await page.waitForTimeout(200);
+    const quiet = await privacyCounts(page);
+    expect(quiet.faults).toBe(0);
+    expect(quiet.mic).toBe(0);
+    expect(quiet.robot).toBe(0);
 
     mode.ready = true;
     await page.goto("/?on=2026-11-23");
-    const beat = page.getByRole("button", { name: "Beat" });
-    await expect(beat).toBeVisible();
-    await expect(page.locator("[data-clap-missing]")).toBeHidden();
-    await page.waitForTimeout(200);
-    const idle = await beat.evaluate((el) => ({
-      beating: el.classList.contains("is-beating"),
-      anims: el.getAnimations().filter((anim) => anim.playState === "running").length,
-      tempo: getComputedStyle(el).getPropertyValue("--beat-ms").trim(),
-    }));
-    expect(idle.beating).toBe(false);
-    expect(idle.anims).toBe(0);
-    expect(idle.tempo).toBe(`${beatMs("gajananam")}ms`);
-    await expectFits(page);
-
-    const before = await page.locator("body").innerText();
-    await page.getByRole("button", { name: "Clap with me" }).click();
+    await expect(page.locator("[data-beat]")).toHaveCount(0);
+    await page.getByRole("button", { name: "Clap", exact: true }).click();
+    const playingBeat = page.getByRole("button", { name: "Beat" });
     await page.waitForFunction(() => {
       const el = document.querySelector("[data-beat]");
-      return !!(el && !el.hidden && el.classList.contains("is-beating") && el.getAnimations().some((anim) => anim.playState === "running"));
+      const clip = [...window.__clips].reverse().find((item) => item.src.indexOf("-slow") !== -1);
+      return !!(el && el.classList.contains("is-beating") && el.getAttribute("data-wood") === "off" && clip && !clip.el.paused && !clip.el.ended && el.getAnimations().some((anim) => anim.playState === "running"));
     });
-    const during = await beat.evaluate((el) => {
+    const during = await playingBeat.evaluate((el) => {
       const anim = el.getAnimations().find((item) => item.playState === "running");
       const timing = anim && anim.effect ? anim.effect.getComputedTiming() : null;
       const clip = [...window.__clips].reverse().find((item) => item.src.indexOf("-slow") !== -1);
@@ -207,29 +297,25 @@ test("the beat pulse runs only while the slow recording plays", async ({ page },
         duration: timing ? timing.duration : null,
         src: clip ? clip.src : "",
         paused: clip ? clip.el.paused : true,
+        wood: el.getAttribute("data-wood"),
       };
     });
     expect(during.src).toContain("/audio/gajananam-slow.m4a");
     expect(during.paused).toBe(false);
+    expect(during.wood).toBe("off");
     expect(Number(during.duration)).toBe(beatMs("gajananam"));
-    await beat.scrollIntoViewIfNeeded();
-    await shot(page, `clap-beat-${phone.name}`);
-    for (let i = 0; i < 4; i += 1) await beat.click();
+    const before = await page.locator("[data-view='clap']").innerText();
+    for (let i = 0; i < 4; i += 1) await playingBeat.click({ force: true });
     await expect(page.locator(".ripple").first()).toBeVisible();
-    expect(await page.locator("body").innerText()).toBe(before);
+    expect(await page.locator("[data-view='clap']").innerText()).toBe(before);
     await expectNoJudgment(page);
     await page.waitForFunction(() => {
       const el = document.querySelector("[data-beat]");
       const clip = [...window.__clips].reverse().find((item) => item.src.indexOf("-slow") !== -1);
       const running = el && el.getAnimations().some((anim) => anim.playState === "running");
-      return !!(clip && clip.el.ended && el && !el.classList.contains("is-beating") && !running);
+      return !!(clip && clip.el.ended && el && !el.classList.contains("is-beating") && el.getAttribute("data-wood") === "off" && !running);
     });
     await page.waitForTimeout(280);
-    const stopped = await beat.evaluate((el) => ({
-      beating: el.classList.contains("is-beating"),
-      running: el.getAnimations().some((anim) => anim.playState === "running"),
-    }));
-    expect(stopped).toEqual({ beating: false, running: false });
     const clipState = await page.evaluate(() => {
       const clip = [...window.__clips].reverse().find((item) => item.src.indexOf("-slow") !== -1);
       return { ended: clip.el.ended, paused: clip.el.paused, loop: clip.el.loop };
@@ -248,6 +334,8 @@ test("the beat pulse runs only while the slow recording plays", async ({ page },
     mode.ready = true;
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/?on=${on}`);
+    await expect(page.locator("[data-view='home'] [data-beat]")).toHaveCount(0);
+    await page.getByRole("button", { name: "Clap", exact: true }).click();
     await expect(page.locator("[data-beat]")).toBeVisible();
     const tempo = await page.locator("[data-beat]").evaluate((el) => getComputedStyle(el).getPropertyValue("--beat-ms").trim());
     expect(tempo, id).toBe(`${beatMs(id)}ms`);
@@ -259,10 +347,10 @@ test("the beat pulse runs only while the slow recording plays", async ({ page },
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(stripped) });
   });
   await page.goto("/?on=2026-11-23");
+  await page.getByRole("button", { name: "Clap", exact: true }).click();
   await expect(page.locator("[data-beat]")).toBeVisible();
   const fallback = await page.locator("[data-beat]").evaluate((el) => getComputedStyle(el).getPropertyValue("--beat-ms").trim());
   expect(fallback).toBe("900ms");
-  await page.getByRole("button", { name: "Clap with me" }).click();
   await page.waitForFunction(() => {
     const el = document.querySelector("[data-beat]");
     return !!(el && el.classList.contains("is-beating") && el.getAnimations().some((anim) => anim.playState === "running"));
@@ -324,46 +412,74 @@ test("Saraswati's veena lights five steps in order and only on that shloka", asy
     await page.setViewportSize({ width: phone.width, height: phone.height });
     for (const [on, id, count] of dates) {
       await page.goto(`/?on=${on}`);
-      await expect(page.locator("[data-veena]"), `${phone.name} ${id}`).toHaveCount(count);
+      await expect(page.getByRole("button", { name: "Veena", exact: true }), `${phone.name} ${id}`).toHaveCount(count);
+      await expect(page.locator("[data-veena]"), `${phone.name} ${id}`).toHaveCount(0);
+      await expect(page.locator("[data-beat]"), `${phone.name} ${id}`).toHaveCount(0);
     }
 
     await page.goto("/?on=2026-11-23");
     await page.getByRole("button", { name: "Saraswati", exact: true }).click();
-    await expect(page.locator("[data-veena]")).toHaveCount(1);
-    await expect(page.getByRole("heading", { name: "Saraswati's veena" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Veena", exact: true })).toHaveCount(1);
+    await expect(page.locator("[data-veena]")).toHaveCount(0);
     await page.getByRole("button", { name: "Back to this week" }).click();
-    await expect(page.locator("[data-veena]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Veena", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Raghavendra", exact: true }).click();
-    await expect(page.locator("[data-veena]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Veena", exact: true })).toHaveCount(0);
 
     await page.goto("/?on=2026-12-04");
-    await expect(page.locator("[data-veena]").getByText(NOT_YET)).toBeVisible();
+    await expect(page.getByText(NOT_YET)).toHaveCount(0);
+    await page.getByRole("button", { name: "Veena", exact: true }).click();
+    const veena = page.locator("[data-view='veena']");
+    await expect(veena).toBeVisible();
     await expect(page.locator("[data-stair] [data-step]")).toHaveCount(5);
+    const names = (await page.locator("[data-step]").allTextContents()).map((text) => text.trim());
+    expect(names).toEqual(NOTES.map(([name]) => name));
+    const ratios = await page.locator("[data-step]").evaluateAll((els) => els.map((el) => Number(el.getAttribute("data-ratio"))));
+    NOTES.forEach(([, ratio], index) => expect(ratios[index]).toBeCloseTo(ratio, 5));
+    const words = await veena.innerText();
+    expect(words).not.toMatch(/not recorded|error|score|tap the/i);
+    expect(words).toContain("Back");
+    await expectFits(page);
+    if (phone.width === 390) {
+      await settleStill(page);
+      await shot(page, "veena-fullscreen-390");
+    }
     const playsBefore = await page.evaluate(() => window.__clips.length);
-    await page.getByRole("button", { name: "Play the notes going up" }).click();
+    await page.getByRole("button", { name: "Up", exact: true }).click();
     await page.waitForTimeout(300);
     expect(await page.evaluate(() => window.__clips.length)).toBe(playsBefore);
     expect(await page.locator("[data-step].is-lit").count()).toBe(0);
     expect(await page.locator("[data-stair]").getAttribute("data-order")).toBeNull();
-    await page.locator("[data-veena]").scrollIntoViewIfNeeded();
-    await expectFits(page);
-    await shot(page, `veena-${phone.name}`);
+
+    for (const [name, ratio] of NOTES) {
+      const before = await page.evaluate(() => window.__pitches.length);
+      await page.getByRole("button", { name, exact: true }).click();
+      await page.waitForFunction((n) => window.__pitches.length > n, before);
+      const freq = await page.evaluate(() => window.__pitches[window.__pitches.length - 1]);
+      expect(freq, name).toBeCloseTo(SA * ratio, 0);
+    }
+    await expectNoJudgment(page);
+    const plucked = await privacyCounts(page);
+    expect(plucked.mic).toBe(0);
+    expect(plucked.robot).toBe(0);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.locator("[data-veena]")).toHaveCount(0);
 
     mode.ready = true;
-    await page.goto("/?on=2026-12-04");
-    await expect(page.locator("[data-veena-missing]")).toBeHidden();
-    await expect(page.locator("[data-veena]")).toHaveCount(1);
     await page.goto("/?on=2026-11-23");
     await expect(page.locator("[data-veena]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Veena", exact: true })).toHaveCount(0);
     await page.goto("/?on=2026-12-18");
     await expect(page.locator("[data-veena]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Veena", exact: true })).toHaveCount(0);
     await page.goto("/?on=2026-12-04");
+    await expect(page.getByText(NOT_YET)).toHaveCount(0);
+    await page.getByRole("button", { name: "Veena", exact: true }).click();
+    await expect(page.locator("[data-veena]")).toHaveCount(1);
 
     await watchStair(page);
-    await page.getByRole("button", { name: "Play the notes going up" }).click();
+    await page.getByRole("button", { name: "Up", exact: true }).click();
     await page.waitForFunction(() => document.querySelector("[data-stair]")?.getAttribute("data-lit") === "3");
-    await page.locator("[data-veena]").scrollIntoViewIfNeeded();
-    await shot(page, `veena-lit-${phone.name}`);
     await page.waitForFunction(() => {
       const clip = [...window.__clips].reverse().find((item) => item.src.includes("swara-up.m4a"));
       return clip && clip.el.ended;
@@ -379,7 +495,7 @@ test("Saraswati's veena lights five steps in order and only on that shloka", asy
     expect(up.src).toContain("/audio/swara-up.m4a");
 
     await watchStair(page);
-    await page.getByRole("button", { name: "Play the notes going down" }).click();
+    await page.getByRole("button", { name: "Down", exact: true }).click();
     await page.waitForFunction(() => {
       const clip = [...window.__clips].reverse().find((item) => item.src.includes("swara-down.m4a"));
       return clip && clip.el.ended;
