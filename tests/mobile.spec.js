@@ -271,7 +271,7 @@ test("whole-shloka line counts match the json and no translation text exists", a
     if (item.id !== "gajananam") {
       await page.getByRole("button", { name: item.short, exact: true }).click();
     }
-    await page.getByRole("button", { name: "See whole shloka" }).click();
+    await page.getByRole("button", { name: "Lines" }).click();
     const dialog = page.getByRole("dialog", { name: "Whole shloka" });
     await expect(dialog).toBeVisible();
     const rows = dialog.locator("[data-shloka-line]");
@@ -341,7 +341,7 @@ test("Los Angeles midnight keeps Friday 20 Nov on Gajaananam", async ({ page }) 
 test("motion stays still when reduced motion is on", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/?on=2026-11-23");
-  await page.getByRole("button", { name: "See whole shloka" }).click();
+  await page.getByRole("button", { name: "Lines" }).click();
   const sheetAnim = await page.locator("#whole .picker-sheet").evaluate((el) => getComputedStyle(el).animationName);
   expect(sheetAnim).toBe("fadeOnly");
   await page.keyboard.press("Escape");
@@ -427,7 +427,7 @@ test("every shloka says it is not recorded yet while audio is empty", async ({ p
     await expect(page.locator("[data-view='home'] [data-missing]"), id).toBeVisible();
     await expect(page.locator("[data-view='home'] [data-missing]"), id).toContainText(MISSING);
     await play.click({ force: true });
-    await page.getByRole("button", { name: "See whole shloka" }).click();
+    await page.getByRole("button", { name: "Lines" }).click();
     const dialog = page.getByRole("dialog", { name: "Whole shloka" });
     await expect(dialog.getByRole("button", { name: "Play Amma's voice" }), id).toBeDisabled();
     await expect(dialog.getByText(MISSING), id).toBeVisible();
@@ -504,7 +504,7 @@ test("a slow missing recording does not hide the lines", async ({ page }, testIn
   const errors = trackErrors(page);
   await page.goto("/?on=2026-11-23");
   await expect(page.getByRole("heading", { name: "Gajaananam", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "See whole shloka" }).click();
+  await page.getByRole("button", { name: "Lines" }).click();
   const dialog = page.getByRole("dialog", { name: "Whole shloka" });
   const texts = (await dialog.locator(".t").allTextContents()).map((text) => text.trim());
   expect(texts).toEqual(VERIFIED.gajananam.lines);
@@ -574,7 +574,7 @@ test("text is at least 16px, with at most three sizes and one font", async ({ pa
   await expect(page.getByRole("dialog", { name: "All 3 shlokas" })).toBeVisible();
   await collect("all");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "See whole shloka" }).click();
+  await page.getByRole("button", { name: "Lines" }).click();
   await expect(page.getByRole("dialog", { name: "Whole shloka" })).toBeVisible();
   await collect("whole");
   await page.keyboard.press("Escape");
@@ -631,7 +631,7 @@ test("iphone 14 screenshots", async ({ page }, testInfo) => {
   await page.screenshot({ path: `${dir}/iphone14-home.png`, fullPage: false });
   await page.screenshot({ path: `${dir}/iphone14-unrecorded-gajananam.png`, fullPage: false });
 
-  await page.getByRole("button", { name: "See whole shloka" }).click();
+  await page.getByRole("button", { name: "Lines" }).click();
   const sheet = page.getByRole("dialog", { name: "Whole shloka" });
   await expect(sheet).toBeVisible();
   await sheet.evaluate(async (el) => {

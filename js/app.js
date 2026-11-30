@@ -1,7 +1,15 @@
 (function () {
   const MISSING = "Not recorded yet. Record it once in Voice Memos and it plays here.";
-  const NOT_YET = "Amma hasn't recorded this one yet";
   const PERIOD = 14;
+  // Mayamalavagowla, the first scale children learn on the veena.
+  const SWARAS = [
+    { name: "Sa", ratio: 1 },
+    { name: "Ri", ratio: 16 / 15 },
+    { name: "Ga", ratio: 5 / 4 },
+    { name: "Ma", ratio: 4 / 3 },
+    { name: "Pa", ratio: 3 / 2 },
+  ];
+  const SA_HZ = 220;
 
   const state = {
     pack: null,
@@ -12,6 +20,7 @@
     playing: false,
     playFrom: null,
     clapping: false,
+    wood: false,
     swara: null,
   };
 
@@ -32,6 +41,10 @@
   const swara = makePlayer();
   let turn = 0;
   let stairFrame = 0;
+  let woodTimer = 0;
+  let toneCtx = null;
+  let lastPluckButton = null;
+  let lastPluckAt = 0;
 
   const views = document.getElementById("views");
   const whole = document.getElementById("whole");
@@ -166,8 +179,27 @@
     beat.getAnimations().forEach((anim) => anim.cancel());
   }
 
+  function pulseEl(beat) {
+    return beat || null;
+  }
+
+  function detachWood() {
+    const beat = document.querySelector("[data-beat]");
+    const mover = pulseEl(beat);
+    if (mover && mover._woodIter) {
+      mover.removeEventListener("animationiteration", mover._woodIter);
+      mover._woodIter = null;
+    }
+    if (woodTimer) {
+      clearInterval(woodTimer);
+      woodTimer = 0;
+    }
+  }
+
   function stopClap() {
     state.clapping = false;
+    state.wood = false;
+    detachWood();
     clearBeatMotion();
     if (!slow.paused) slow.pause();
   }
@@ -226,61 +258,193 @@
   }
 
   function syncClap() {
-    const root = document.querySelector("[data-clap]");
-    if (!root) return;
-    const item = current();
-    const status = clipStatus(`${item.id}-slow`);
-    const missing = root.querySelector("[data-clap-missing]");
-    const hint = root.querySelector("[data-clap-hint]");
-    const beat = root.querySelector("[data-beat]");
-    if (missing) missing.hidden = status !== "missing";
-    if (hint) hint.hidden = status !== "ready";
+    const beat = document.querySelector("[data-beat]");
     if (!beat) return;
-    beat.style.setProperty("--beat-ms", `${tempoOf(item)}ms`);
-    const playing = state.clapping && !slow.paused && !slow.ended;
-    if (status !== "ready") {
-      beat.hidden = true;
-      clearBeatMotion();
-      return;
-    }
-    beat.hidden = false;
-    if (playing) beat.classList.add("is-beating");
+    beat.style.setProperty("--beat-ms", `${tempoOf(current())}ms`);
+    beat.setAttribute("data-wood", state.wood ? "on" : "off");
+    if (state.clapping) beat.classList.add("is-beating");
     else clearBeatMotion();
   }
 
   function syncVeena() {
     const root = document.querySelector("[data-veena]");
     if (!root) return;
-    const missing = root.querySelector("[data-veena-missing]");
-    const up = clipStatus("swara-up");
-    const down = clipStatus("swara-down");
-    if (missing) missing.hidden = !(up === "missing" || down === "missing");
     root.querySelectorAll("[data-swara]").forEach((btn) => {
       const on = state.swara === btn.getAttribute("data-swara") && !swara.paused && !swara.ended;
       btn.setAttribute("aria-pressed", on ? "true" : "false");
     });
   }
 
-  function ripple(btn) {
-    const mark = document.createElement("span");
-    mark.className = "ripple";
-    mark.setAttribute("aria-hidden", "true");
-    btn.appendChild(mark);
-    const remove = () => {
-      if (mark.parentNode) mark.remove();
-    };
-    mark.addEventListener("animationend", remove);
-    setTimeout(remove, 700);
+  function rippleAt(event) {
+    const stage = event.target.closest("[data-ripple-stage]");
+    if (!stage) return;
+    const button = event.target.closest("button");
+    if (button && !button.hasAttribute("data-beat")) return;
+    const box = stage.getBoundingClientRect();
+    const x = event.clientX - box.left;
+    const y = event.clientY - box.top;
+    for (let i = 0; i < 3; i += 1) {
+      const mark = document.createElement("span");
+      mark.className = i === 0 ? "ripple" : `ripple d${i}`;
+      mark.setAttribute("aria-hidden", "true");
+      mark.style.left = `${x}px`;
+      mark.style.top = `${y}px`;
+      stage.appendChild(mark);
+      const remove = () => {
+        if (mark.parentNode) mark.remove();
+      };
+      mark.addEventListener("animationend", remove);
+      setTimeout(remove, 1700 + i * 180);
+    }
   }
 
-  async function startClap() {
+  function ensureAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!toneCtx) {
+      try {
+        toneCtx = new AC();
+      } catch (err) {
+        return null;
+      }
+    }
+    if (toneCtx.state === "suspended") toneCtx.resume().catch(() => {});
+    return toneCtx;
+  }
+
+  function woodBurst(ctx, when, freq) {
+    const dur = 0.04;
+    const rate = ctx.sampleRate;
+    const length = Math.max(1, Math.floor(rate * dur));
+    const buffer = ctx.createBuffer(1, length, rate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (rate * 0.006));
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = freq;
+    filter.Q.value = 3;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.2, when);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(when);
+    src.stop(when + 0.06);
+  }
+
+  function clack() {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      woodBurst(ctx, now, 720);
+      woodBurst(ctx, now + 0.018, 1400);
+    } catch (err) {
+      /* keep the child's screen quiet */
+    }
+  }
+
+  function startWood() {
+    if (state.view !== "clap") return;
+    detachWood();
+    state.wood = true;
+    state.clapping = true;
+    syncClap();
+    const beat = document.querySelector("[data-beat]");
+    const ms = tempoOf(current());
+    const tick = () => {
+      if (state.wood) clack();
+    };
+    tick();
+    const mover = pulseEl(beat);
+    if (!mover) return;
+    const name = getComputedStyle(mover).animationName;
+    if (name && name !== "none") {
+      const onIter = () => tick();
+      mover.addEventListener("animationiteration", onIter);
+      mover._woodIter = onIter;
+    } else {
+      woodTimer = setInterval(tick, ms);
+    }
+  }
+
+  function pluck(ratio) {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const freq = SA_HZ * ratio;
+    if (!Number.isFinite(freq) || freq < 40) return;
+    try {
+      const now = ctx.currentTime;
+      const dur = 1.25;
+      const rate = ctx.sampleRate;
+      const length = Math.max(2, Math.floor(rate * dur));
+      const period = Math.max(2, Math.round(rate / freq));
+      const buffer = ctx.createBuffer(1, length, rate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < period && i < length; i += 1) data[i] = Math.random() * 2 - 1;
+      for (let i = period; i < length; i += 1) {
+        data[i] = (data[i - period] + data[i - period + 1]) * 0.5 * 0.994;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(2400, now);
+      filter.frequency.exponentialRampToValueAtTime(700, now + 0.4);
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.2, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      src.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(ctx.destination);
+      src.start(now);
+
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      const body = ctx.createGain();
+      body.gain.setValueAtTime(0.0001, now);
+      body.gain.exponentialRampToValueAtTime(0.07, now + 0.02);
+      body.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
+      osc.connect(body);
+      body.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 1.2);
+    } catch (err) {
+      /* keep the child's screen quiet */
+    }
+  }
+
+  function pluckStep(button) {
+    const now = Date.now();
+    if (button === lastPluckButton && now - lastPluckAt < 350) return;
+    lastPluckButton = button;
+    lastPluckAt = now;
+    const ratio = Number(button.getAttribute("data-ratio"));
+    if (!Number.isFinite(ratio)) return;
+    pluck(ratio);
+    button.classList.add("is-plucked");
+    const stamp = String(now);
+    button.dataset.pluck = stamp;
+    setTimeout(() => {
+      if (button.dataset.pluck === stamp) button.classList.remove("is-plucked");
+    }, 680);
+  }
+
+  async function beginClap() {
     const item = current();
-    stopAudio();
     const mine = turn;
     const url = await findNamed(`${item.id}-slow`);
-    if (mine !== turn) return;
-    syncClap();
-    if (!url) return;
+    if (mine !== turn || state.view !== "clap") return;
+    if (!url) {
+      startWood();
+      return;
+    }
     if (slow.src !== url) slow.src = url;
     else {
       try { slow.currentTime = 0; } catch (err) { /* not seekable yet */ }
@@ -289,12 +453,12 @@
     try {
       await slow.play();
     } catch (err) {
-      if (mine !== turn) return;
-      stopClap();
-      syncClap();
+      if (mine !== turn || state.view !== "clap") return;
+      startWood();
       return;
     }
-    if (slow.dataset.turn !== String(mine) || mine !== turn || slow.paused) return;
+    if (slow.dataset.turn !== String(mine) || mine !== turn || slow.paused || state.view !== "clap") return;
+    state.wood = false;
     state.clapping = true;
     syncClap();
   }
@@ -352,38 +516,100 @@
     return `<div class="art-mat ${extra || ""}"><div class="frame"><img src="${item.image}" width="1152" height="864" alt="${escapeHtml(item.alt)}"></div></div>`;
   }
 
-  function clapHtml(item) {
-    return `<section class="clap" data-clap>
-      <button class="btn btn-sec" type="button" data-clap-start>Clap with me</button>
-      <p class="hint" data-clap-hint hidden>Tap the circle with the beat.</p>
-      <button class="beat" type="button" data-beat hidden style="--beat-ms:${tempoOf(item)}ms" aria-label="Beat"></button>
-      <p class="note" data-clap-missing hidden>${clockIcon()}${NOT_YET}</p>
+  function backSvg() {
+    return `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4L6 9l5 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  function mandalaSvg() {
+    const petals = (count, path, fill, spin) => Array.from({ length: count }, (_, i) => {
+      const rot = spin + (360 / count) * i;
+      return `<path d="${path}" fill="${fill}" stroke="#C9842A" stroke-width="0.7" transform="rotate(${rot} 100 100)"/>`;
+    }).join("");
+    const outer = petals(8, "M100 100 C80 72 70 40 100 16 C130 40 120 72 100 100Z", "url(#petalOuter)", 0);
+    const inner = petals(8, "M100 100 C88 80 82 58 100 42 C118 58 112 80 100 100Z", "url(#petalInner)", 22.5);
+    return `<svg class="mandala-svg" viewBox="0 0 200 200" aria-hidden="true">
+      <defs>
+        <radialGradient id="halo" cx="50%" cy="48%" r="52%">
+          <stop offset="0%" stop-color="#FFE7A8"/>
+          <stop offset="48%" stop-color="#F0B84A" stop-opacity="0.55"/>
+          <stop offset="100%" stop-color="#F0B84A" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="petalOuter" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#D4536A"/>
+          <stop offset="38%" stop-color="#F0A04A"/>
+          <stop offset="100%" stop-color="#FFE7A0"/>
+        </linearGradient>
+        <linearGradient id="petalInner" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#E08A28"/>
+          <stop offset="100%" stop-color="#FFF4C8"/>
+        </linearGradient>
+        <linearGradient id="flameGrad" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="#E25822"/>
+          <stop offset="46%" stop-color="#FFB347"/>
+          <stop offset="100%" stop-color="#FFF8D8"/>
+        </linearGradient>
+        <radialGradient id="bowl" cx="50%" cy="35%" r="70%">
+          <stop offset="0%" stop-color="#FFE39A"/>
+          <stop offset="62%" stop-color="#E0A03A"/>
+          <stop offset="100%" stop-color="#8A5A2B"/>
+        </radialGradient>
+      </defs>
+      <circle cx="100" cy="100" r="96" fill="url(#halo)"/>
+      <circle cx="100" cy="100" r="90" fill="none" stroke="#F0C15A" stroke-width="1.25" opacity="0.8"/>
+      <circle cx="100" cy="100" r="78" fill="none" stroke="#E7A15A" stroke-width="0.8" opacity="0.45"/>
+      <g>${outer}</g>
+      <g>${inner}</g>
+      <circle cx="100" cy="100" r="34" fill="#FFF8EA"/>
+      <circle cx="100" cy="100" r="34" fill="none" stroke="#E6C37A" stroke-width="1.6"/>
+      <ellipse cx="100" cy="112" rx="22" ry="9" fill="url(#bowl)"/>
+      <ellipse cx="100" cy="108" rx="13" ry="4.5" fill="#3A2416" opacity="0.55"/>
+      <path d="M100 106 C100 106 86 86 100 64 C114 86 100 106 100 106Z" fill="url(#flameGrad)"/>
+      <path d="M100 102 C100 102 94 88 100 74 C106 88 100 102 100 102Z" fill="#FFF8D8"/>
+    </svg>`;
+  }
+
+  function pills(item) {
+    const veena = item.id === "saraswati"
+      ? `<button class="pill" type="button" data-goto="veena">Veena</button>`
+      : "";
+    return `<div class="pills">
+      <button class="pill" type="button" data-goto="clap">Clap</button>
+      ${veena}
+      <button class="pill" type="button" data-sheet="whole">Lines</button>
+      <button class="pill" type="button" data-goto="practice">Practice</button>
+    </div>`;
+  }
+
+  function renderClap(item) {
+    return `<section class="view sanctuary" data-view="clap" data-ripple-stage>
+      <button class="back" type="button" data-goto="home">${backSvg()}Back</button>
+      <div class="stage">
+        <button class="beat" type="button" data-beat data-wood="off" style="--beat-ms:${tempoOf(item)}ms" aria-label="Beat">${mandalaSvg()}</button>
+      </div>
     </section>`;
   }
 
-  function stairSvg() {
-    const steps = [
-      [1, 8, 98, 32, 22],
-      [2, 46, 76, 32, 44],
-      [3, 84, 54, 32, 66],
-      [4, 122, 32, 32, 88],
-      [5, 160, 10, 32, 110],
-    ];
-    const rects = steps.map(([n, x, y, w, h]) => (
-      `<rect data-step="${n}" x="${x}" y="${y}" width="${w}" height="${h}" rx="5"></rect>`
-    )).join("");
-    return `<svg class="stair" data-stair data-lit="" viewBox="0 0 200 128" aria-hidden="true">${rects}<rect x="6" y="120" width="188" height="4" rx="2" fill="#221E1A" opacity="0.28"></rect></svg>`;
-  }
-
-  function veenaHtml(item) {
-    if (item.id !== "saraswati") return "";
-    return `<section class="veena" data-veena>
-      <h2 class="veena-title">Saraswati's veena</h2>
-      <p class="hint">Five notes go up, then five notes go down.</p>
-      ${stairSvg()}
-      <button class="btn btn-sec" type="button" data-swara="up">Play the notes going up</button>
-      <button class="btn btn-sec" type="button" data-swara="down">Play the notes going down</button>
-      <p class="note" data-veena-missing hidden>${clockIcon()}${NOT_YET}</p>
+  function renderVeena() {
+    const strings = SWARAS.map((note, index) => {
+      return `<button class="string" type="button" data-step="${index + 1}" data-ratio="${note.ratio}">
+        <span class="string-line" aria-hidden="true"></span>
+        <span class="string-stone">${note.name}</span>
+      </button>`;
+    }).join("");
+    return `<section class="view sanctuary" data-view="veena" data-veena>
+      <button class="back" type="button" data-goto="home">${backSvg()}Back</button>
+      <div class="veena-stage">
+        <div class="veena-silhouette" aria-hidden="true">
+          <div class="veena-peg"></div>
+          <div class="veena-neck"></div>
+          <div class="veena-bowl"></div>
+        </div>
+        <div class="strings" data-stair data-lit="">${strings}</div>
+      </div>
+      <div class="swara-row">
+        <button class="pill" type="button" data-swara="up" aria-pressed="false">Up</button>
+        <button class="pill" type="button" data-swara="down" aria-pressed="false">Down</button>
+      </div>
     </section>`;
   }
 
@@ -411,12 +637,11 @@
       : `For ${item.deity}`;
     const fort = here
       ? `<section class="fort">
-          <div class="fort-head"><b>Two weeks with this shloka</b><span>Day ${today.day} of ${PERIOD}</span></div>
+          <div class="fort-head"><span>Day ${today.day} of ${PERIOD}</span></div>
           <div class="days" aria-hidden="true">${daysHtml(today.day)}</div>
         </section>`
       : `<button class="btn btn-sec back-week" type="button" data-today>Back to this week</button>`;
-    const veena = veenaHtml(item);
-    return `<section class="view" data-view="home">
+    return `<section class="view home" data-view="home">
       <div class="kicker">
         <p class="eyebrow">${here ? "Shloka of the week" : "Another shloka"}</p>
         <button class="chip" type="button" data-sheet="all">All 3 shlokas</button>
@@ -429,17 +654,12 @@
         <span data-voice-label>Play Amma's voice</span>
       </button>
       <p class="note" data-missing hidden>${clockIcon()}${MISSING}</p>
-      ${clapHtml(item)}
-      <div class="row2">
-        <button class="btn btn-sec" type="button" data-sheet="whole">See whole shloka</button>
-        <button class="btn btn-sec" type="button" data-goto="practice">Practice</button>
-      </div>
       ${fort}
-      ${veena}
       <div class="more">
         <p class="more-label">Coming up</p>
         <div class="more-row">${row}</div>
       </div>
+      ${pills(item)}
     </section>`;
   }
 
@@ -455,7 +675,7 @@
     return `<section class="view" data-view="practice">
       <div class="kicker">
         <button class="back" type="button" data-goto="home">
-          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4L6 9l5 5" stroke="#6B4420" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          ${backSvg()}
           ${escapeHtml(item.short)}
         </button>
         <span class="eyebrow">Line ${index + 1} of ${total}</span>
@@ -541,10 +761,18 @@
     syncHash();
   }
 
+  function renderView(item) {
+    if (state.view === "veena" && item.id !== "saraswati") state.view = "home";
+    if (state.view === "practice") return renderPractice(item);
+    if (state.view === "clap") return renderClap(item);
+    if (state.view === "veena") return renderVeena();
+    return renderHome(item);
+  }
+
   function render() {
     const item = current();
     const open = sheetOpen();
-    views.innerHTML = state.view === "practice" ? renderPractice(item) : renderHome(item);
+    views.innerHTML = renderView(item);
     views.scrollTop = 0;
     renderWhole(item);
     renderAll(item);
@@ -554,7 +782,8 @@
   }
 
   function syncHash() {
-    const hash = !whole.hidden ? "whole" : state.view === "practice" ? "practice" : "home";
+    const viewName = state.view === "practice" || state.view === "clap" || state.view === "veena" ? state.view : "home";
+    const hash = !whole.hidden ? "whole" : viewName;
     const next = `${location.pathname}${location.search}#${hash}`;
     const now = `${location.pathname}${location.search}${location.hash}`;
     if (now !== next) history.replaceState(null, "", next);
@@ -640,6 +869,8 @@
 
   slow.addEventListener("ended", () => {
     state.clapping = false;
+    state.wood = false;
+    detachWood();
     syncClap();
   });
 
@@ -660,17 +891,30 @@
     render();
   }
 
+  document.addEventListener("pointerdown", (event) => {
+    const step = event.target.closest("[data-step]");
+    if (!step || step.disabled) return;
+    pluckStep(step);
+  });
+
   document.addEventListener("click", (event) => {
+    rippleAt(event);
     const target = event.target.closest("button");
     if (!target || target.disabled) return;
     if (target.dataset.sheet) openSheet(target.dataset.sheet);
     else if (target.hasAttribute("data-close") || target.classList.contains("picker-backdrop")) closeSheets();
     else if (target.dataset.goto) {
+      const next = target.dataset.goto;
+      if (next === "clap" || next === "veena") ensureAudio();
       stopAudio();
-      state.view = target.dataset.goto === "practice" ? "practice" : "home";
+      if (next === "practice" || next === "clap") state.view = next;
+      else if (next === "veena" && current().id === "saraswati") state.view = "veena";
+      else state.view = "home";
       closeSheets();
       render();
-    } else if (target.dataset.shloka) choose(target.dataset.shloka);
+      if (state.view === "clap") beginClap();
+    } else if (target.hasAttribute("data-step") && event.detail === 0) pluckStep(target);
+    else if (target.dataset.shloka) choose(target.dataset.shloka);
     else if (target.hasAttribute("data-today")) {
       stopAudio();
       state.browseId = null;
@@ -687,9 +931,7 @@
     } else if (target.hasAttribute("data-say")) {
       const on = target.getAttribute("aria-pressed") === "true";
       target.setAttribute("aria-pressed", on ? "false" : "true");
-    } else if (target.hasAttribute("data-clap-start")) startClap();
-    else if (target.hasAttribute("data-beat")) ripple(target);
-    else if (target.dataset.swara) startSwara(target.dataset.swara);
+    } else if (target.dataset.swara) startSwara(target.dataset.swara);
     else if (target.dataset.audio) toggleAudio(target.dataset.audio);
   });
 
@@ -722,8 +964,9 @@
     }
     state.pack = pack;
     const opening = location.hash.replace(/^#/, "");
-    if (opening === "practice") state.view = "practice";
+    if (opening === "practice" || opening === "clap" || opening === "veena") state.view = opening;
     render();
+    if (state.view === "clap") beginClap();
     if (opening === "whole") openSheet("whole");
     const clipNames = pack.shlokas.map((item) => `${item.id}-slow`).concat(["swara-up", "swara-down"]);
     Promise.all(pack.shlokas.map((item) => findAudio(item.id)).concat(clipNames.map((name) => findNamed(name)))).then(() => {
