@@ -10,6 +10,7 @@
       "short": "Gajaananam",
       "image": "images/ganesha.webp",
       "alt": "Ganesha sitting on a pink lotus, with a little mouse",
+      "beatMs": 960,
       "lines": [
         "Gajaananam bhoota-ganaadi sevitam",
         "Kapittha jamboo phala saara bhakshitam",
@@ -24,6 +25,8 @@
       "short": "Saraswati",
       "image": "images/saraswati.webp",
       "alt": "Saraswati seated on a white lotus with a veena and a swan",
+      "beatMs": 1000,
+      "swaraMs": [0, 600, 1200, 1800, 2400],
       "lines": [
         "Saraswati namastubhyam",
         "Varade kaamaroopini",
@@ -38,6 +41,7 @@
       "short": "Raghavendra",
       "image": "images/raghavendra.webp",
       "alt": "Sri Raghavendra Swamy seated with a staff and prayer beads",
+      "beatMs": 800,
       "lines": [
         "Poojyaaya raaghavendraaya",
         "Satya-dharma rataaya cha",
