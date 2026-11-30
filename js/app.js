@@ -1,5 +1,6 @@
 (function () {
   const MISSING = "Not recorded yet. Record it once in Voice Memos and it plays here.";
+  const NOT_YET = "Amma hasn't recorded this one yet";
   const PERIOD = 14;
 
   const state = {
@@ -10,12 +11,27 @@
     heard: Object.create(null),
     playing: false,
     playFrom: null,
+    clapping: false,
+    swara: null,
   };
 
   const audioCache = Object.create(null);
+  const clipCache = Object.create(null);
   const audio = new Audio();
   audio.preload = "none";
   audio.playsInline = true;
+
+  function makePlayer() {
+    const el = new Audio();
+    el.preload = "none";
+    el.playsInline = true;
+    return el;
+  }
+
+  const slow = makePlayer();
+  const swara = makePlayer();
+  let turn = 0;
+  let stairFrame = 0;
 
   const views = document.getElementById("views");
   const whole = document.getElementById("whole");
@@ -106,6 +122,212 @@
     return null;
   }
 
+  function tempoOf(item) {
+    const n = Number(item && item.beatMs);
+    if (!Number.isFinite(n) || n < 200) return 900;
+    return Math.round(n);
+  }
+
+  function swaraTimes(item) {
+    const list = item && item.swaraMs;
+    if (Array.isArray(list) && list.length === 5 && list.every((n) => Number.isFinite(Number(n)) && Number(n) >= 0)) {
+      return list.map((n) => Number(n));
+    }
+    return [0, 700, 1400, 2100, 2800];
+  }
+
+  function clipStatus(name) {
+    if (!Object.prototype.hasOwnProperty.call(clipCache, name)) return "pending";
+    return clipCache[name] ? "ready" : "missing";
+  }
+
+  async function findNamed(name) {
+    if (Object.prototype.hasOwnProperty.call(clipCache, name)) return clipCache[name];
+    const url = new URL(`audio/${name}.m4a`, document.baseURI).href;
+    try {
+      const res = await fetch(url, { method: "HEAD" });
+      clipCache[name] = res.ok ? url : null;
+    } catch (err) {
+      clipCache[name] = null;
+    }
+    return clipCache[name];
+  }
+
+  function stopVoice() {
+    audio.pause();
+    state.playing = false;
+    state.playFrom = null;
+  }
+
+  function clearBeatMotion() {
+    const beat = document.querySelector("[data-beat]");
+    if (!beat) return;
+    beat.classList.remove("is-beating");
+    beat.getAnimations().forEach((anim) => anim.cancel());
+  }
+
+  function stopClap() {
+    state.clapping = false;
+    clearBeatMotion();
+    if (!slow.paused) slow.pause();
+  }
+
+  function clearStairs() {
+    cancelAnimationFrame(stairFrame);
+    stairFrame = 0;
+    const stair = document.querySelector("[data-stair]");
+    if (!stair) return;
+    stair.setAttribute("data-lit", "");
+    stair.querySelectorAll("[data-step]").forEach((el) => el.classList.remove("is-lit"));
+  }
+
+  function stopVeena() {
+    state.swara = null;
+    clearStairs();
+    if (!swara.paused) swara.pause();
+  }
+
+  function stopAudio() {
+    turn += 1;
+    stopVoice();
+    stopClap();
+    stopVeena();
+  }
+
+  function lightStep(n) {
+    const stair = document.querySelector("[data-stair]");
+    if (!stair) return;
+    const value = String(n);
+    stair.setAttribute("data-lit", value);
+    const prev = stair.getAttribute("data-order") || "";
+    if (prev.split(" ").pop() !== value) stair.setAttribute("data-order", prev ? `${prev} ${value}` : value);
+    stair.querySelectorAll("[data-step]").forEach((el) => {
+      el.classList.toggle("is-lit", el.getAttribute("data-step") === value);
+    });
+  }
+
+  function followStairs(direction) {
+    const times = swaraTimes(current());
+    const order = direction === "down" ? [5, 4, 3, 2, 1] : [1, 2, 3, 4, 5];
+    let next = 0;
+    clearStairs();
+    const stair = document.querySelector("[data-stair]");
+    if (stair) stair.setAttribute("data-order", "");
+    const tick = () => {
+      if (state.swara !== direction || swara.paused || swara.ended) return;
+      const t = swara.currentTime * 1000;
+      if (next < order.length && t >= times[next]) {
+        lightStep(order[next]);
+        next += 1;
+      }
+      stairFrame = requestAnimationFrame(tick);
+    };
+    stairFrame = requestAnimationFrame(tick);
+  }
+
+  function syncClap() {
+    const root = document.querySelector("[data-clap]");
+    if (!root) return;
+    const item = current();
+    const status = clipStatus(`${item.id}-slow`);
+    const missing = root.querySelector("[data-clap-missing]");
+    const hint = root.querySelector("[data-clap-hint]");
+    const beat = root.querySelector("[data-beat]");
+    if (missing) missing.hidden = status !== "missing";
+    if (hint) hint.hidden = status !== "ready";
+    if (!beat) return;
+    beat.style.setProperty("--beat-ms", `${tempoOf(item)}ms`);
+    const playing = state.clapping && !slow.paused && !slow.ended;
+    if (status !== "ready") {
+      beat.hidden = true;
+      clearBeatMotion();
+      return;
+    }
+    beat.hidden = false;
+    if (playing) beat.classList.add("is-beating");
+    else clearBeatMotion();
+  }
+
+  function syncVeena() {
+    const root = document.querySelector("[data-veena]");
+    if (!root) return;
+    const missing = root.querySelector("[data-veena-missing]");
+    const up = clipStatus("swara-up");
+    const down = clipStatus("swara-down");
+    if (missing) missing.hidden = !(up === "missing" || down === "missing");
+    root.querySelectorAll("[data-swara]").forEach((btn) => {
+      const on = state.swara === btn.getAttribute("data-swara") && !swara.paused && !swara.ended;
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function ripple(btn) {
+    const mark = document.createElement("span");
+    mark.className = "ripple";
+    mark.setAttribute("aria-hidden", "true");
+    btn.appendChild(mark);
+    const remove = () => {
+      if (mark.parentNode) mark.remove();
+    };
+    mark.addEventListener("animationend", remove);
+    setTimeout(remove, 700);
+  }
+
+  async function startClap() {
+    const item = current();
+    stopAudio();
+    const mine = turn;
+    const url = await findNamed(`${item.id}-slow`);
+    if (mine !== turn) return;
+    syncClap();
+    if (!url) return;
+    if (slow.src !== url) slow.src = url;
+    else {
+      try { slow.currentTime = 0; } catch (err) { /* not seekable yet */ }
+    }
+    slow.dataset.turn = String(mine);
+    try {
+      await slow.play();
+    } catch (err) {
+      if (mine !== turn) return;
+      stopClap();
+      syncClap();
+      return;
+    }
+    if (slow.dataset.turn !== String(mine) || mine !== turn || slow.paused) return;
+    state.clapping = true;
+    syncClap();
+  }
+
+  async function startSwara(direction) {
+    if (direction !== "up" && direction !== "down") return;
+    if (current().id !== "saraswati") return;
+    stopAudio();
+    const mine = turn;
+    const name = direction === "down" ? "swara-down" : "swara-up";
+    const url = await findNamed(name);
+    if (mine !== turn) return;
+    syncVeena();
+    if (!url) return;
+    if (swara.src !== url) swara.src = url;
+    else {
+      try { swara.currentTime = 0; } catch (err) { /* not seekable yet */ }
+    }
+    swara.dataset.turn = String(mine);
+    try {
+      await swara.play();
+    } catch (err) {
+      if (mine !== turn) return;
+      stopVeena();
+      syncVeena();
+      return;
+    }
+    if (swara.dataset.turn !== String(mine) || mine !== turn || swara.paused) return;
+    state.swara = direction;
+    syncVeena();
+    followStairs(direction);
+  }
+
   function iconPlay() {
     return `<svg class="icon-play" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9.5-5.5z" fill="currentColor"/></svg>`;
   }
@@ -128,6 +350,41 @@
 
   function art(item, extra) {
     return `<div class="art-mat ${extra || ""}"><div class="frame"><img src="${item.image}" width="1152" height="864" alt="${escapeHtml(item.alt)}"></div></div>`;
+  }
+
+  function clapHtml(item) {
+    return `<section class="clap" data-clap>
+      <button class="btn btn-sec" type="button" data-clap-start>Clap with me</button>
+      <p class="hint" data-clap-hint hidden>Tap the circle with the beat.</p>
+      <button class="beat" type="button" data-beat hidden style="--beat-ms:${tempoOf(item)}ms" aria-label="Beat"></button>
+      <p class="note" data-clap-missing hidden>${clockIcon()}${NOT_YET}</p>
+    </section>`;
+  }
+
+  function stairSvg() {
+    const steps = [
+      [1, 8, 98, 32, 22],
+      [2, 46, 76, 32, 44],
+      [3, 84, 54, 32, 66],
+      [4, 122, 32, 32, 88],
+      [5, 160, 10, 32, 110],
+    ];
+    const rects = steps.map(([n, x, y, w, h]) => (
+      `<rect data-step="${n}" x="${x}" y="${y}" width="${w}" height="${h}" rx="5"></rect>`
+    )).join("");
+    return `<svg class="stair" data-stair data-lit="" viewBox="0 0 200 128" aria-hidden="true">${rects}<rect x="6" y="120" width="188" height="4" rx="2" fill="#221E1A" opacity="0.28"></rect></svg>`;
+  }
+
+  function veenaHtml(item) {
+    if (item.id !== "saraswati") return "";
+    return `<section class="veena" data-veena>
+      <h2 class="veena-title">Saraswati's veena</h2>
+      <p class="hint">Five notes go up, then five notes go down.</p>
+      ${stairSvg()}
+      <button class="btn btn-sec" type="button" data-swara="up">Play the notes going up</button>
+      <button class="btn btn-sec" type="button" data-swara="down">Play the notes going down</button>
+      <p class="note" data-veena-missing hidden>${clockIcon()}${NOT_YET}</p>
+    </section>`;
   }
 
   function daysHtml(day) {
@@ -158,6 +415,7 @@
           <div class="days" aria-hidden="true">${daysHtml(today.day)}</div>
         </section>`
       : `<button class="btn btn-sec back-week" type="button" data-today>Back to this week</button>`;
+    const veena = veenaHtml(item);
     return `<section class="view" data-view="home">
       <div class="kicker">
         <p class="eyebrow">${here ? "Shloka of the week" : "Another shloka"}</p>
@@ -171,11 +429,13 @@
         <span data-voice-label>Play Amma's voice</span>
       </button>
       <p class="note" data-missing hidden>${clockIcon()}${MISSING}</p>
+      ${clapHtml(item)}
       <div class="row2">
         <button class="btn btn-sec" type="button" data-sheet="whole">See whole shloka</button>
         <button class="btn btn-sec" type="button" data-goto="practice">Practice</button>
       </div>
       ${fort}
+      ${veena}
       <div class="more">
         <p class="more-label">Coming up</p>
         <div class="more-row">${row}</div>
@@ -335,12 +595,8 @@
         ? `<svg width="8" height="8" viewBox="0 0 8 8"><path d="M1.6 1.1v5.8L6.6 4 1.6 1.1z" fill="#FBF8F1"/></svg>`
         : `<svg width="9" height="9" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3.2" fill="none" stroke="#6A625B" stroke-width="1.4"/></svg>`;
     });
-  }
-
-  function stopAudio() {
-    audio.pause();
-    state.playing = false;
-    state.playFrom = null;
+    syncClap();
+    syncVeena();
   }
 
   async function toggleAudio(from) {
@@ -354,18 +610,22 @@
       return;
     }
     stopAudio();
+    const mine = turn;
     if (audio.src !== url) audio.src = url;
     else {
       try { audio.currentTime = 0; } catch (err) { /* not seekable yet */ }
     }
+    audio.dataset.turn = String(mine);
     state.playFrom = from;
     try {
       await audio.play();
     } catch (err) {
-      stopAudio();
+      if (mine !== turn) return;
+      stopVoice();
       syncAudio();
       return;
     }
+    if (audio.dataset.turn !== String(mine) || mine !== turn) return;
     state.playing = true;
     syncAudio();
   }
@@ -374,8 +634,19 @@
     const from = state.playFrom;
     const item = current();
     if (from === "hear") state.heard[`${item.id}:${state.line}`] = true;
-    stopAudio();
+    stopVoice();
     syncAudio();
+  });
+
+  slow.addEventListener("ended", () => {
+    state.clapping = false;
+    syncClap();
+  });
+
+  swara.addEventListener("ended", () => {
+    state.swara = null;
+    clearStairs();
+    syncVeena();
   });
 
   function choose(id) {
@@ -416,7 +687,10 @@
     } else if (target.hasAttribute("data-say")) {
       const on = target.getAttribute("aria-pressed") === "true";
       target.setAttribute("aria-pressed", on ? "false" : "true");
-    } else if (target.dataset.audio) toggleAudio(target.dataset.audio);
+    } else if (target.hasAttribute("data-clap-start")) startClap();
+    else if (target.hasAttribute("data-beat")) ripple(target);
+    else if (target.dataset.swara) startSwara(target.dataset.swara);
+    else if (target.dataset.audio) toggleAudio(target.dataset.audio);
   });
 
   document.addEventListener("keydown", (event) => {
@@ -451,8 +725,13 @@
     if (opening === "practice") state.view = "practice";
     render();
     if (opening === "whole") openSheet("whole");
-    Promise.all(pack.shlokas.map((item) => findAudio(item.id))).then(() => {
+    const clipNames = pack.shlokas.map((item) => `${item.id}-slow`).concat(["swara-up", "swara-down"]);
+    Promise.all(pack.shlokas.map((item) => findAudio(item.id)).concat(clipNames.map((name) => findNamed(name)))).then(() => {
       if (!state.playing) syncAudio();
+      else {
+        syncClap();
+        syncVeena();
+      }
     });
   }
 
