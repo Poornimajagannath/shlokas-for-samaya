@@ -36,6 +36,12 @@ const VERIFIED = {
   },
 };
 
+const RECORDINGS = [
+  ["gajananam", "audio/gajananam.m4a", "2026-11-20", "Gajaananam"],
+  ["saraswati", "audio/saraswati.m4a", "2026-12-04", "Saraswati Namastubhyam"],
+  ["raghavendra", "audio/raghavendra.m4a", "2026-12-18", "Poojyaaya Raaghavendraaya"],
+];
+
 function trackErrors(page) {
   const errors = [];
   page.on("pageerror", (err) => errors.push(String(err)));
@@ -46,6 +52,56 @@ function trackErrors(page) {
     errors.push(text);
   });
   return errors;
+}
+
+async function watchAudio(page) {
+  await page.addInitScript(() => {
+    const origPlay = HTMLMediaElement.prototype.play;
+    const active = new Set();
+    window.__audioProbe = {
+      overlaps: 0,
+      plays: 0,
+      maxActive: 0,
+      snapshot() {
+        return [...active].map((el) => ({
+          paused: el.paused,
+          ended: el.ended,
+          muted: el.muted,
+          volume: el.volume,
+        }));
+      },
+    };
+    const recount = () => {
+      let playing = 0;
+      for (const el of active) {
+        if (!el.paused && !el.ended && !el.muted && el.volume > 0) playing += 1;
+      }
+      window.__audioProbe.maxActive = Math.max(window.__audioProbe.maxActive, playing);
+    };
+    HTMLMediaElement.prototype.play = function () {
+      window.__audioProbe.plays += 1;
+      for (const other of active) {
+        if (other !== this && !other.paused && !other.ended && !other.muted && other.volume > 0) {
+          window.__audioProbe.overlaps += 1;
+        }
+      }
+      active.add(this);
+      this.addEventListener("play", recount);
+      this.addEventListener("playing", recount);
+      this.addEventListener("pause", recount);
+      this.addEventListener("ended", recount);
+      return origPlay.apply(this, arguments);
+    };
+  });
+}
+
+async function audioProbe(page) {
+  return page.evaluate(() => ({
+    overlaps: window.__audioProbe.overlaps,
+    plays: window.__audioProbe.plays,
+    maxActive: window.__audioProbe.maxActive,
+    clips: window.__audioProbe.snapshot(),
+  }));
 }
 
 async function settle(page) {
@@ -297,29 +353,273 @@ test("motion stays still when reduced motion is on", async ({ page }) => {
 test("a dropped recording can play", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "iphone-14", "one phone is enough for audio");
   const silence = "/tmp/samaya-shloka-silence.mp3";
-  execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "1", "-q:a", "9", silence], { stdio: "ignore" });
+  execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "3", "-q:a", "9", silence], { stdio: "ignore" });
+  const requested = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/audio/")) requested.push(new URL(req.url()).pathname);
+  });
+  await watchAudio(page);
+  // This Chromium build cannot decode AAC. The README file is still audio/gajananam.m4a;
+  // the response body is MPEG so the first tap can play it here.
   await page.route("**/audio/**", async (route) => {
     const url = route.request().url();
-    if (url.includes("gajananam.mp3")) {
+    if (url.includes(".m4a")) {
       await route.fulfill({ status: 200, contentType: "audio/mpeg", body: fs.readFileSync(silence) });
       return;
     }
     await route.fulfill({ status: 404, body: "missing" });
   });
   await page.goto("/?on=2026-11-23");
-  const play = page.getByRole("button", { name: "Play Amma's voice" });
+  const play = page.locator("#voiceBtn");
   await expect(play).toBeEnabled();
   await expect(page.locator("[data-missing]:visible")).toHaveCount(0);
   await play.click();
-  await expect(page.getByRole("button", { name: "Pause Amma's voice" })).toBeVisible();
-  await page.getByRole("button", { name: "Pause Amma's voice" }).click();
-  await expect(page.getByRole("button", { name: "Play Amma's voice" })).toBeEnabled();
+  await expect(play).toContainText("Pause Amma's voice");
+  await play.click();
+  await expect(play).toContainText("Play Amma's voice");
+  expect(requested.some((path) => path.endsWith("/audio/gajananam.m4a"))).toBe(true);
 
   await page.getByRole("button", { name: "Practice" }).click();
   const hear = page.getByRole("button", { name: "Hear it" });
   await expect(hear).toBeEnabled();
   await hear.click();
   await expect(page.getByText("Heard")).toBeVisible({ timeout: 8000 });
+
+  for (const [id, , on, title] of RECORDINGS) {
+    await page.goto(`/?on=${on}`);
+    const voice = page.locator("#voiceBtn");
+    await expect(voice, id).toBeEnabled();
+    const before = await audioProbe(page);
+    await voice.click();
+    await expect(voice, id).toContainText("Pause Amma's voice");
+    const during = await audioProbe(page);
+    expect(during.plays, id).toBe(before.plays + 1);
+    expect(during.overlaps, id).toBe(0);
+    expect(during.maxActive, id).toBeLessThanOrEqual(1);
+    await voice.click();
+    await expect(voice, id).toContainText("Play Amma's voice");
+    await expect(page.getByRole("heading", { name: title, exact: true }), id).toBeVisible();
+  }
+  const probe = await audioProbe(page);
+  expect(probe.overlaps).toBe(0);
+  expect(probe.maxActive).toBeLessThanOrEqual(1);
+});
+
+test("every shloka says it is not recorded yet while audio is empty", async ({ page }) => {
+  const names = fs.readdirSync(new URL("../audio", import.meta.url)).filter((name) => name !== ".gitkeep");
+  expect(names).toEqual([]);
+  const readme = fs.readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  for (const [, file] of RECORDINGS) expect(readme).toContain(file);
+
+  const errors = trackErrors(page);
+  await watchAudio(page);
+  const requested = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/audio/")) requested.push(new URL(req.url()).pathname);
+  });
+
+  for (const [id, file, on, title] of RECORDINGS) {
+    await page.goto(`/?on=${on}`);
+    await expect(page.getByRole("heading", { name: title, exact: true }), id).toBeVisible();
+    const play = page.locator("#voiceBtn");
+    await expect(play, id).toBeDisabled();
+    await expect(play, id).toHaveClass(/is-dim/);
+    await expect(page.locator("[data-view='home'] [data-missing]"), id).toBeVisible();
+    await expect(page.locator("[data-view='home'] [data-missing]"), id).toContainText(MISSING);
+    await play.click({ force: true });
+    await page.getByRole("button", { name: "See whole shloka" }).click();
+    const dialog = page.getByRole("dialog", { name: "Whole shloka" });
+    await expect(dialog.getByRole("button", { name: "Play Amma's voice" }), id).toBeDisabled();
+    await expect(dialog.getByText(MISSING), id).toBeVisible();
+    const lines = (await dialog.locator(".t").allTextContents()).map((text) => text.trim());
+    expect(lines, id).toEqual(VERIFIED[id].lines);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Practice" }).click();
+    await expect(page.locator("[data-practice-line]"), id).toHaveText(VERIFIED[id].lines[0]);
+    await expect(page.getByRole("button", { name: "Hear it" }), id).toBeDisabled();
+    await expect(page.locator("[data-view='practice'] [data-missing]"), id).toBeVisible();
+    expect(requested.some((path) => path.endsWith(`/${file}`)), id).toBe(true);
+    expect(requested.some((path) => path.endsWith(`/audio/${id}.mp3`)), id).toBe(true);
+  }
+
+  expect((await audioProbe(page)).plays).toBe(0);
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+test("choosing a shloka does not start audio, and back to this week stops it", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "iphone-14", "one phone is enough for audio");
+  const silence = "/tmp/samaya-shloka-hold.mp3";
+  execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "12", "-q:a", "9", silence], { stdio: "ignore" });
+  await watchAudio(page);
+  await page.route("**/audio/**", async (route) => {
+    const url = route.request().url();
+    if (url.includes(".m4a")) {
+      await route.fulfill({ status: 200, contentType: "audio/mpeg", body: fs.readFileSync(silence) });
+      return;
+    }
+    await route.fulfill({ status: 404, body: "missing" });
+  });
+  const errors = trackErrors(page);
+  await page.goto("/?on=2026-11-23");
+  const play = page.locator("#voiceBtn");
+  await expect(play).toBeEnabled();
+  await play.click();
+  await expect(play).toContainText("Pause Amma's voice");
+
+  await page.getByRole("button", { name: "All 3 shlokas" }).click();
+  const list = page.getByRole("dialog", { name: "All 3 shlokas" });
+  const playsBeforeChoose = (await audioProbe(page)).plays;
+  await list.getByRole("button", { name: /Saraswati Namastubhyam/ }).click();
+  await expect(page.getByRole("heading", { name: "Saraswati Namastubhyam", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Back to this week" })).toBeVisible();
+  await expect(play).toContainText("Play Amma's voice");
+  const afterChoose = await audioProbe(page);
+  expect(afterChoose.plays).toBe(playsBeforeChoose);
+  expect(afterChoose.clips.every((clip) => clip.paused || clip.ended)).toBe(true);
+
+  await play.click();
+  await expect(play).toContainText("Pause Amma's voice");
+  await page.getByRole("button", { name: "Back to this week" }).click();
+  await expect(page.getByRole("heading", { name: "Gajaananam", exact: true })).toBeVisible();
+  await expect(page.getByText("Day 4 of 14")).toBeVisible();
+  await expect(page.getByText("Week 1 of 2")).toBeVisible();
+  await expect(play).toContainText("Play Amma's voice");
+  const end = await audioProbe(page);
+  expect(end.overlaps).toBe(0);
+  expect(end.maxActive).toBeLessThanOrEqual(1);
+  expect(end.clips.every((clip) => clip.paused || clip.ended)).toBe(true);
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+test("a slow missing recording does not hide the lines", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "iphone-14", "one phone is enough for audio");
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/audio/**", async (route) => {
+    await gate;
+    await route.fulfill({ status: 404, body: "missing" });
+  });
+  const errors = trackErrors(page);
+  await page.goto("/?on=2026-11-23");
+  await expect(page.getByRole("heading", { name: "Gajaananam", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "See whole shloka" }).click();
+  const dialog = page.getByRole("dialog", { name: "Whole shloka" });
+  const texts = (await dialog.locator(".t").allTextContents()).map((text) => text.trim());
+  expect(texts).toEqual(VERIFIED.gajananam.lines);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Practice" }).click();
+  await expect(page.locator("[data-practice-line]")).toHaveText(VERIFIED.gajananam.lines[0]);
+  release();
+  await expect(page.locator("[data-view='practice'] [data-missing]")).toBeVisible();
+  await expect(page.locator("[data-practice-line]")).toHaveText(VERIFIED.gajananam.lines[0]);
+  await expect(page.getByText("The shlokas did not load")).toHaveCount(0);
+  expect(errors, errors.join("\n")).toEqual([]);
+});
+
+test("text is at least 16px, with at most three sizes and one font", async ({ page }) => {
+  const css = fs.readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+  const uses = [...css.matchAll(/font-size:\s*([^;]+);/g)].map((match) => match[1].trim());
+  expect(uses.length).toBeGreaterThan(0);
+  expect(uses.every((value) => ["var(--text-sm)", "var(--text-md)", "var(--text-lg)"].includes(value))).toBe(true);
+  const declared = [...css.matchAll(/--text-(?:sm|md|lg):\s*([0-9.]+)px/g)].map((match) => Number(match[1]));
+  expect(declared).toEqual([16, 20, 28]);
+  expect(Math.min(...declared)).toBeGreaterThanOrEqual(16);
+  expect(new Set(declared).size).toBeLessThanOrEqual(3);
+  expect(css.match(/@font-face/g)).toHaveLength(1);
+  expect(css).toContain("NotoSans.woff2");
+  expect(css).not.toMatch(/\.ttf/);
+
+  const fontDir = fs.readdirSync(new URL("../fonts", import.meta.url));
+  expect(fontDir.filter((name) => name.endsWith(".ttf"))).toEqual([]);
+  expect(fs.statSync(new URL("../fonts/NotoSans.woff2", import.meta.url)).size).toBeLessThan(40_000);
+
+  for (const name of ["ganesha", "saraswati", "raghavendra"]) {
+    expect(fs.statSync(new URL(`../images/${name}.webp`, import.meta.url)).size, name).toBeLessThan(100_000);
+    expect(fs.existsSync(new URL(`../images/${name}.jpg`, import.meta.url)), name).toBe(false);
+  }
+
+  await page.goto("/?on=2026-11-23");
+  await expect(page.getByRole("heading", { name: "Gajaananam" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.fonts.check("700 28px NotoSans"))).toBe(true);
+
+  const seen = new Set();
+  const collect = async (where) => {
+    const report = await page.evaluate(() => {
+      const sizes = [];
+      const small = [];
+      const families = [];
+      for (const el of document.querySelectorAll("body *")) {
+        const style = getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden") continue;
+        const hasText = [...el.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim());
+        if (!hasText) continue;
+        const size = Math.round(Number.parseFloat(style.fontSize) * 10) / 10;
+        sizes.push(size);
+        if (size < 16) small.push(`${el.tagName}.${String(el.className).slice(0, 40)} ${size}`);
+        if (!style.fontFamily.toLowerCase().includes("notosans")) {
+          families.push(`${el.tagName}.${String(el.className).slice(0, 40)} ${style.fontFamily}`);
+        }
+      }
+      return { sizes, small, families };
+    });
+    expect(report.small, where).toEqual([]);
+    expect(report.families, where).toEqual([]);
+    for (const size of report.sizes) seen.add(size);
+  };
+
+  await collect("home");
+  await page.getByRole("button", { name: "All 3 shlokas" }).click();
+  await expect(page.getByRole("dialog", { name: "All 3 shlokas" })).toBeVisible();
+  await collect("all");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "See whole shloka" }).click();
+  await expect(page.getByRole("dialog", { name: "Whole shloka" })).toBeVisible();
+  await collect("whole");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Practice" }).click();
+  await expect(page.locator("[data-practice-line]")).toBeVisible();
+  await collect("practice");
+  expect([...seen].sort((a, b) => a - b)).toEqual([16, 20, 28]);
+});
+
+test("cold load of the home shloka stays under 400KB without audio", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "iphone-14", "one phone is enough for the byte count");
+  const rows = [];
+  const pending = [];
+  page.on("response", (res) => {
+    pending.push((async () => {
+      let len = 0;
+      try {
+        len = (await res.body()).length;
+      } catch (err) {
+        len = 0;
+      }
+      rows.push({ url: res.url(), status: res.status(), len });
+    })());
+  });
+  await page.goto("/?on=2026-11-23", { waitUntil: "networkidle" });
+  await page.evaluate(() => document.fonts.ready);
+  await Promise.all(pending);
+  const perf = await page.evaluate(() => (
+    performance.getEntriesByType("resource").concat(performance.getEntriesByType("navigation")).map((entry) => ({
+      name: entry.name,
+      transferSize: entry.transferSize,
+    }))
+  ));
+  const transferred = perf
+    .filter((entry) => !entry.name.includes("/audio/"))
+    .reduce((sum, entry) => sum + entry.transferSize, 0);
+  const bodies = rows
+    .filter((row) => row.status === 200 && !row.url.includes("/audio/"))
+    .reduce((sum, row) => sum + row.len, 0);
+  console.log(`cold load transferSize excluding audio: ${transferred}`);
+  console.log(`cold load body bytes excluding audio: ${bodies}`);
+  expect(transferred).toBeGreaterThan(0);
+  expect(transferred).toBeLessThan(400 * 1024);
+  expect(perf.some((entry) => entry.name.endsWith(".ttf"))).toBe(false);
+  expect(rows.some((row) => row.url.includes("NotoSans.woff2") && row.status === 200)).toBe(true);
 });
 
 test("iphone 14 screenshots", async ({ page }, testInfo) => {
@@ -327,7 +627,9 @@ test("iphone 14 screenshots", async ({ page }, testInfo) => {
   const dir = "/opt/cursor/artifacts";
   await page.goto("/?on=2026-11-23");
   await settle(page);
+  await expect(page.locator("[data-view='home'] [data-missing]")).toBeVisible();
   await page.screenshot({ path: `${dir}/iphone14-home.png`, fullPage: false });
+  await page.screenshot({ path: `${dir}/iphone14-unrecorded-gajananam.png`, fullPage: false });
 
   await page.getByRole("button", { name: "See whole shloka" }).click();
   const sheet = page.getByRole("dialog", { name: "Whole shloka" });
@@ -343,4 +645,16 @@ test("iphone 14 screenshots", async ({ page }, testInfo) => {
   await expect(page.getByText("Line 2 of 4")).toBeVisible();
   await settle(page);
   await page.screenshot({ path: `${dir}/iphone14-practice.png`, fullPage: false });
+
+  await page.goto("/?on=2026-12-04");
+  await settle(page);
+  await expect(page.getByRole("heading", { name: "Saraswati Namastubhyam", exact: true })).toBeVisible();
+  await expect(page.locator("[data-view='home'] [data-missing]")).toBeVisible();
+  await page.screenshot({ path: `${dir}/iphone14-unrecorded-saraswati.png`, fullPage: false });
+
+  await page.goto("/?on=2026-12-18");
+  await settle(page);
+  await expect(page.getByRole("heading", { name: "Poojyaaya Raaghavendraaya", exact: true })).toBeVisible();
+  await expect(page.locator("[data-view='home'] [data-missing]")).toBeVisible();
+  await page.screenshot({ path: `${dir}/iphone14-unrecorded-raghavendra.png`, fullPage: false });
 });

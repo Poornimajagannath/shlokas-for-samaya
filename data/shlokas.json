@@ -8,7 +8,7 @@
       "deity": "Ganesha",
       "title": "Gajaananam",
       "short": "Gajaananam",
-      "image": "images/ganesha.jpg",
+      "image": "images/ganesha.webp",
       "alt": "Ganesha sitting on a pink lotus, with a little mouse",
       "lines": [
         "Gajaananam bhoota-ganaadi sevitam",
@@ -22,7 +22,7 @@
       "deity": "Saraswati",
       "title": "Saraswati Namastubhyam",
       "short": "Saraswati",
-      "image": "images/saraswati.jpg",
+      "image": "images/saraswati.webp",
       "alt": "Saraswati seated on a white lotus with a veena and a swan",
       "lines": [
         "Saraswati namastubhyam",
@@ -36,7 +36,7 @@
       "deity": "Sri Raghavendra Swamy",
       "title": "Poojyaaya Raaghavendraaya",
       "short": "Raghavendra",
-      "image": "images/raghavendra.jpg",
+      "image": "images/raghavendra.webp",
       "alt": "Sri Raghavendra Swamy seated with a staff and prayer beads",
       "lines": [
         "Poojyaaya raaghavendraaya",

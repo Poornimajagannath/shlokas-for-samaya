@@ -28,4 +28,4 @@ Commit the file and push to `main` so the published page can play it.
 
 ## Notes
 
-There is no video, no analytics, and no font loaded from the network. Noto Sans is the only typeface, in `fonts/NotoSans.ttf`. The pictures stay full, at 4:3, inside their frames. The lines live in `data/shlokas.json` and are shown as written there.
+There is no video, no analytics, and no font loaded from the network. Noto Sans is the only typeface, a Latin subset in `fonts/NotoSans.woff2`. Text is 16px, 20px, or 28px. The pictures stay full, at 4:3, inside their frames. The lines live in `data/shlokas.json` and are shown as written there.
