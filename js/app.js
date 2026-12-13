@@ -644,7 +644,7 @@
     return `<section class="view home" data-view="home">
       <div class="kicker">
         <p class="eyebrow">${here ? "Shloka of the week" : "Another shloka"}</p>
-        <button class="chip" type="button" data-sheet="all">All 3 shlokas</button>
+        <button class="chip" type="button" data-sheet="all">All ${state.pack.shlokas.length} shlokas</button>
       </div>
       <h1 class="title">${escapeHtml(item.title)}</h1>
       <p class="sub">${escapeHtml(sub)}</p>
@@ -952,7 +952,7 @@
       const res = await fetch(new URL("data/shlokas.json", document.baseURI));
       if (!res.ok) throw new Error("missing");
       pack = await res.json();
-      if (!pack || !Array.isArray(pack.shlokas) || pack.shlokas.length !== 3 || !dayUtc(pack.epoch)) throw new Error("shape");
+      if (!pack || !Array.isArray(pack.shlokas) || pack.shlokas.length < 1 || !dayUtc(pack.epoch)) throw new Error("shape");
       pack.shlokas.forEach((item) => {
         if (!item || !Array.isArray(item.lines) || item.lines.some((line) => typeof line !== "string")) {
           throw new Error("lines");

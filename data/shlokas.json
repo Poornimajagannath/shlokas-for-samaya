@@ -26,7 +26,13 @@
       "image": "images/saraswati.webp",
       "alt": "Saraswati seated on a white lotus with a veena and a swan",
       "beatMs": 1000,
-      "swaraMs": [0, 600, 1200, 1800, 2400],
+      "swaraMs": [
+        0,
+        600,
+        1200,
+        1800,
+        2400
+      ],
       "lines": [
         "Saraswati namastubhyam",
         "Varade kaamaroopini",
@@ -47,6 +53,144 @@
         "Satya-dharma rataaya cha",
         "Bhajataam kalpa-vrukshaaya",
         "Namataam kaamadhenave"
+      ]
+    },
+    {
+      "id": "shuklam",
+      "deity": "Ganesha",
+      "title": "Shuklam Bharadharam Vishnum",
+      "short": "Shuklam",
+      "image": "images/shuklam.webp",
+      "alt": "Placeholder for Ganesha. Picture coming soon.",
+      "lines": [
+        "Shuklam Bharadharam Vishnum",
+        "Shashi Varnam Chatur Bhujam",
+        "Prasanna Vadhanam Dhyaayet",
+        "Sarva Vighnopa Shantaye"
+      ]
+    },
+    {
+      "id": "vakratunda",
+      "deity": "Ganesha",
+      "title": "Vakratunda Mahakaya",
+      "short": "Vakratunda",
+      "image": "images/vakratunda.webp",
+      "alt": "Placeholder for Ganesha. Picture coming soon.",
+      "lines": [
+        "Vakratunda Mahakaya",
+        "Suryakoti Samaprabha",
+        "Nirvighnam Kuru Me Deva",
+        "Sarvakaryesu Sarvada"
+      ]
+    },
+    {
+      "id": "krishna",
+      "deity": "Krishna",
+      "title": "Om Krsnaya Vasudevaya",
+      "short": "Krishna",
+      "image": "images/krishna.webp",
+      "alt": "Placeholder for Krishna. Picture coming soon.",
+      "lines": [
+        "Om Krsnaya Vasudevaya",
+        "Haraye Paramatmane",
+        "Pranatah Klesanasaya",
+        "Govimdaya Namo Namah"
+      ]
+    },
+    {
+      "id": "narasimha",
+      "deity": "Narasimha",
+      "title": "Narasimho Akhila Agnana",
+      "short": "Narasimha",
+      "image": "images/narasimha.webp",
+      "alt": "Placeholder for Narasimha. Picture coming soon.",
+      "lines": [
+        "Narasimho Akhila Agnana",
+        "Mata Dhvanta Divakarah",
+        "Jayaty Amita Saj Gnana",
+        "Sukha Shakti Payonidhih"
+      ]
+    },
+    {
+      "id": "hanuman",
+      "deity": "Hanuman",
+      "title": "Buddhirbalam Yaso Dhairyam",
+      "short": "Hanuman",
+      "image": "images/hanuman.webp",
+      "alt": "Placeholder for Hanuman. Picture coming soon.",
+      "lines": [
+        "Buddhirbalam Yaso Dhairyam",
+        "Nirbhayatvamarogata",
+        "Ajadyam Vakpatutvam Ca",
+        "Hanumatsmaranadbhavet"
+      ]
+    },
+    {
+      "id": "rudra",
+      "deity": "Rudra Devaru",
+      "title": "Tryambakam Yajaamahe",
+      "short": "Rudra Devaru",
+      "image": "images/rudra.webp",
+      "alt": "Placeholder for Rudra Devaru. Picture coming soon.",
+      "lines": [
+        "Tryambakam Yajaamahe Sugandhim Pushtivardhanam",
+        "Urvaarukamiva Bandhanaan Mrityor Muksheeya Maamritaat",
+        "Mrityunjayaaya Rudraaya Neelakanthaaya Shambhave",
+        "Amriteshaaya Sharvaaya Mahaadevaaya Te Namah"
+      ]
+    },
+    {
+      "id": "guru",
+      "deity": "Guru",
+      "title": "Gururabrahma Gururavisnuh",
+      "short": "Guru",
+      "image": "images/guru.webp",
+      "alt": "Placeholder for Guru. Picture coming soon.",
+      "lines": [
+        "Gururabrahma Gururavisnuh",
+        "Gururadevo Mahesvarah",
+        "Guruh Saksat Parabrahma",
+        "Tasmai Srigurave Namah"
+      ]
+    },
+    {
+      "id": "poorna-pragna",
+      "deity": "Poorna Pragna",
+      "title": "Prathamo Hanumannama",
+      "short": "Poorna Pragna",
+      "image": "images/poorna-pragna.webp",
+      "alt": "Placeholder for Poorna Pragna. Picture coming soon.",
+      "lines": [
+        "Prathamo Hanumannama",
+        "Dvitiyo Bhima Eva Ca",
+        "Purnaprajnastrtiyastu",
+        "Bhagavatkaryasadhakah"
+      ]
+    },
+    {
+      "id": "ananda-tirtha",
+      "deity": "Ananda Tirtha",
+      "title": "Abhramam Bhangarahitam",
+      "short": "Ananda Tirtha",
+      "image": "images/ananda-tirtha.webp",
+      "alt": "Placeholder for Ananda Tirtha. Picture coming soon.",
+      "lines": [
+        "Abhramam Bhangarahitam",
+        "Ajadam Vimalam Sada",
+        "Anandatirthamatulam",
+        "Bhaje Tapatrayapaham"
+      ]
+    },
+    {
+      "id": "karaagre",
+      "deity": "After Waking",
+      "title": "Karaagre Vasate Lakshmeeh",
+      "short": "Karaagre",
+      "image": "images/karaagre.webp",
+      "alt": "Placeholder. Picture coming soon.",
+      "lines": [
+        "Karaagre Vasate Lakshmeeh Karamadhye Saraswati",
+        "Karamoole Tu Govindah Prabhaate Karadarshanam"
       ]
     }
   ]

@@ -501,9 +501,10 @@ img { display: block; max-width: 100%; }
 
 .more { margin-top: 14px; }
 .more-label { font-size: var(--text-sm); font-weight: 700; color: var(--ink-quiet); margin-bottom: 8px; }
-.more-row { display: flex; gap: 8px; }
+.more-row { display: flex; gap: 8px; overflow-x: auto; padding: 5px 3px 2px; scroll-snap-type: x proximity; }
 .mi {
-  flex: 1;
+  flex: 0 0 calc((100% - 16px) / 3);
+  scroll-snap-align: start;
   min-width: 0;
   display: flex;
   flex-direction: column;
